@@ -38,7 +38,25 @@
     try { return JSON.parse(t.slice(a, b + 1)); } catch { throw { code:"invalid_json" }; }
   }
   const MAP = { rate_limited:"rate_limited", prompt_too_large:"prompt_too_large", image_rejected:"image_rejected", no_key:"sampling_disabled", bad_key:"sampling_disabled", no_credit:"sampling_disabled", forbidden:"sampling_disabled" };
-  const WHY = { no_key:"AI 연결 설정(API 키)이 아직 되어 있지 않습니다. 만든이에게 알려 주세요.", bad_key:"AI 연결 설정(API 키)이 올바르지 않습니다. 만든이에게 알려 주세요.", no_credit:"AI 사용 요금 잔액이 없습니다. 만든이에게 알려 주세요." };
+  // 이 누리집의 AI(API 키)를 쓸 수 없을 때는 Claude 아티팩트로 안내한다. 거기서는 쓰는 사람 본인의 Claude 계정(무료 회원 포함) 사용량으로 만든다.
+  const CLAUDE_URL = "https://claude.ai/artifact/Je7rAu9Lpjhd7gvPRZ3Wah";
+  const TO_CLAUDE = " 위 'Claude에서 열기'를 누르면 본인 Claude 계정(무료 회원도 가능)으로 쓸 수 있습니다.";
+  const WHY = { no_key:"이 누리집에서는 AI를 바로 쓸 수 없습니다." + TO_CLAUDE, bad_key:"이 누리집의 AI 연결에 문제가 있습니다." + TO_CLAUDE, no_credit:"이 누리집의 AI 사용 한도를 다 썼습니다." + TO_CLAUDE };
+  function claudeNotice(text) {
+    let box = document.getElementById("claudeNotice");
+    if (!box) {
+      const maker = document.getElementById("maker"); if (!maker) return;
+      box = document.createElement("section"); box.id = "claudeNotice"; box.className = "card";
+      box.style.cssText = "display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-left:6px solid var(--gold)";
+      const p = document.createElement("p"); p.style.cssText = "flex:1;min-width:240px";
+      const a = document.createElement("a"); a.className = "btn"; a.href = CLAUDE_URL; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Claude에서 열기"; a.style.textDecoration = "none";
+      box.append(p, a); maker.before(box);
+    }
+    box.firstChild.textContent = text;
+  }
+  const NOTICE_OFF = "과 찾기와 자료 만들기는 Claude에서 열어 쓰는 방식입니다. Claude 계정이 있으면 무료 회원도 본인 사용량 안에서 쓸 수 있습니다. 수업 재료와 사용 안내는 이 누리집에서 바로 볼 수 있습니다.";
+  const NOTICE_OUT = "이 누리집의 AI 사용 한도를 다 썼습니다. Claude에서 열면 본인 Claude 계정(무료 회원도 가능)으로 이어서 쓸 수 있습니다.";
+  fetch("/api/ai").then(r => r.json()).then(j => { if (!j.ready) claudeNotice(NOTICE_OFF); }).catch(() => {});
 
   async function call(prompt, opts, wrong) {
     const o = opts || {};
@@ -59,6 +77,7 @@
       if (res.status === 413) c = c || "prompt_too_large";
       // 본문 코드의 안내 문구를 이 누리집 사정에 맞게 바꿔 둔다.
       try { if (WHY[c]) ERR.sampling_disabled = WHY[c]; } catch {}
+      if (WHY[c]) claudeNotice(c === "no_credit" ? NOTICE_OUT : NOTICE_OFF);
       throw { code: MAP[c] || "upstream" };
     }
     const reader = res.body.getReader(), dec = new TextDecoder();

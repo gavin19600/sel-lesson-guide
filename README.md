@@ -17,7 +17,7 @@
 
 | 이름 | 필수 | 설명 |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | 예 | Anthropic API 키. 이 누리집에서 쓰는 AI 요금이 이 키의 계정에 청구됩니다. |
+| `ANTHROPIC_API_KEY` | 아니오 | Anthropic API 키. 넣으면 이 누리집에서 바로 AI를 쓰고 요금은 이 키의 계정(선불 크레딧)에서 나갑니다. 비워 두거나 크레딧이 떨어지면 'Claude에서 열기'로 안내해, 쓰는 사람 본인의 Claude 계정(무료 회원 포함)으로 쓰게 합니다. |
 | `SITE_CODE` | 권장 | 참여 코드. 넣어 두면 이 코드를 아는 사람만 AI 기능을 쓸 수 있습니다. |
 | `ANTHROPIC_MODEL` | 아니오 | 자료를 쓰는 모델 (기본 `claude-sonnet-5-5`) |
 | `ANTHROPIC_MODEL_QUICK` | 아니오 | 학년·교과를 판단하는 빠른 모델 (기본 `claude-haiku-5-5`) |
