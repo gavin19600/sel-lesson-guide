@@ -1,0 +1,8 @@
+{
+  "name": "sel-lesson-guide",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "사회정서교육 교과서 수업 길라잡이",
+  "engines": { "node": ">=20" }
+}
