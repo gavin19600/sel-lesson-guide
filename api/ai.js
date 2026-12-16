@@ -1,12 +1,16 @@
-// 버셀 서버 함수: 브라우저가 보낸 프롬프트를 Anthropic API로 넘기고, 글자를 받는 대로 흘려보낸다.
-// 필요한 환경변수: ANTHROPIC_API_KEY (필수), SITE_CODE (선택, 참여 코드),
+// 버셀 서버 함수: 브라우저가 보낸 프롬프트를 버셀 AI Gateway(Claude 모델)로 넘기고, 글자를 받는 대로 흘려보낸다.
+// 키를 따로 넣지 않는다. 버셀이 요청마다 붙여 주는 OIDC 토큰으로 인증하고, 요금은 버셀에 충전한 크레딧에서 나간다.
+// 상한은 버셀 AI Gateway의 프로젝트 예산(10달러, 다시 채워지지 않음)이 지킨다.
+// 환경변수: SITE_CODE (참여 코드),
+//                 ANTHROPIC_API_KEY (선택, 넣으면 버셀 대신 Anthropic API를 직접 씀. 이때는 버셀 예산이 적용되지 않음),
 //                 ANTHROPIC_MODEL / ANTHROPIC_MODEL_QUICK (선택, 모델 바꾸기)
 //                 DAILY_LIMIT (선택, 누리집 전체 하루 AI 호출 수, 기본 120)
 //                 DAILY_PER_VISITOR (선택, 한 사람 하루 AI 호출 수, 기본 30)
 //                 OPEN_ACCESS=1 (선택, 참여 코드 없이도 AI를 열어 둘 때만)
 // 키를 넣어도 SITE_CODE를 정하지 않으면 AI는 켜지지 않는다(주소가 퍼져도 충전액이 새지 않게).
-const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-const MODEL_QUICK = process.env.ANTHROPIC_MODEL_QUICK || "claude-haiku-5-5";
+const DIRECT_KEY = (process.env.ANTHROPIC_API_KEY || "").trim();
+const MODEL = process.env.ANTHROPIC_MODEL || (DIRECT_KEY ? "claude-sonnet-5-5" : "anthropic/claude-sonnet-5.5");
+const MODEL_QUICK = process.env.ANTHROPIC_MODEL_QUICK || (DIRECT_KEY ? "claude-haiku-5-5" : "anthropic/claude-haiku-5.5");
 const MAX_PROMPT = 400000;   // 글자 수
 const MAX_IMAGES = 6;
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -15,7 +19,7 @@ const json = (status, body) => new Response(JSON.stringify(body), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-// 하루 횟수 제한. 서버가 쉬었다 깨어나면 다시 0부터 세므로 어림 장치다. 확실한 상한은 충전해 둔 금액이다.
+// 하루 횟수 제한. 서버가 쉬었다 깨어나면 다시 0부터 세므로 어림 장치다. 확실한 상한은 버셀 예산과 충전해 둔 금액이다.
 const LIMIT_ALL = Math.max(1, parseInt(process.env.DAILY_LIMIT || "120", 10) || 120);
 const LIMIT_ONE = Math.max(1, parseInt(process.env.DAILY_PER_VISITOR || "30", 10) || 30);
 let day = "", usedAll = 0;
@@ -29,7 +33,13 @@ function overLimit(request) {
   usedAll += 1; usedBy.set(who, mine + 1);
   return false;
 }
-const aiOpen = () => !!process.env.ANTHROPIC_API_KEY && (!!(process.env.SITE_CODE || "").trim() || process.env.OPEN_ACCESS === "1");
+// 어디로 어떤 인증으로 보낼지 정한다. 쓸 수 있는 인증이 없으면 null.
+function upstream(request) {
+  if (DIRECT_KEY) return { url: "https://api.anthropic.com/v1/messages", auth: { "x-api-key": DIRECT_KEY } };
+  const token = request.headers.get("x-vercel-oidc-token") || process.env.VERCEL_OIDC_TOKEN;
+  return token ? { url: "https://ai-gateway.vercel.sh/v1/messages", auth: { authorization: "Bearer " + token } } : null;
+}
+const aiOpen = request => !!upstream(request) && (!!(process.env.SITE_CODE || "").trim() || process.env.OPEN_ACCESS === "1");
 
 function codeOk(request) {
   const want = (process.env.SITE_CODE || "").trim();
@@ -44,14 +54,14 @@ function sameSite(request) {
   try { return new URL(origin).host === request.headers.get("host"); } catch { return false; }
 }
 
-export function GET() {
-  return json(200, { ready: aiOpen(), needsCode: !!(process.env.SITE_CODE || "").trim() });
+export function GET(request) {
+  return json(200, { ready: aiOpen(request), needsCode: !!(process.env.SITE_CODE || "").trim() });
 }
 
 export async function POST(request) {
   if (!sameSite(request)) return json(403, { code: "forbidden" });
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key || !aiOpen()) return json(503, { code: "no_key" });
+  const to = upstream(request);
+  if (!to || !aiOpen(request)) return json(503, { code: "no_key" });
   if (!codeOk(request)) return json(401, { code: "code_required" });
 
   let body;
@@ -70,10 +80,10 @@ export async function POST(request) {
 
   let up;
   try {
-    up = await fetch("https://api.anthropic.com/v1/messages", {
+    up = await fetch(to.url, {
       method: "POST",
       signal: request.signal,
-      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      headers: { "content-type": "application/json", ...to.auth, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model: body.tier === "quick" ? MODEL_QUICK : MODEL,
         max_tokens: body.tier === "quick" ? 1024 : 16000,
@@ -89,6 +99,7 @@ export async function POST(request) {
     console.error("anthropic error", s, detail);
     if (s === 429 || s === 529) return json(429, { code: "rate_limited" });
     if (s === 413 || /too long|too large/i.test(detail)) return json(413, { code: "prompt_too_large" });
+    if (s === 402) return json(503, { code: "no_credit" });   // 버셀 잔액이 없거나 예산 10달러를 다 씀
     if (s === 401 || s === 403) return json(503, { code: "bad_key" });
     if (s === 400 && /credit|billing/i.test(detail)) return json(503, { code: "no_credit" });
     if (s === 400 && /image/i.test(detail)) return json(400, { code: "image_rejected" });
