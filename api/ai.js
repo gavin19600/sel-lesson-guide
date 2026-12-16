@@ -1,6 +1,10 @@
 // 버셀 서버 함수: 브라우저가 보낸 프롬프트를 Anthropic API로 넘기고, 글자를 받는 대로 흘려보낸다.
 // 필요한 환경변수: ANTHROPIC_API_KEY (필수), SITE_CODE (선택, 참여 코드),
 //                 ANTHROPIC_MODEL / ANTHROPIC_MODEL_QUICK (선택, 모델 바꾸기)
+//                 DAILY_LIMIT (선택, 누리집 전체 하루 AI 호출 수, 기본 120)
+//                 DAILY_PER_VISITOR (선택, 한 사람 하루 AI 호출 수, 기본 30)
+//                 OPEN_ACCESS=1 (선택, 참여 코드 없이도 AI를 열어 둘 때만)
+// 키를 넣어도 SITE_CODE를 정하지 않으면 AI는 켜지지 않는다(주소가 퍼져도 충전액이 새지 않게).
 const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
 const MODEL_QUICK = process.env.ANTHROPIC_MODEL_QUICK || "claude-haiku-5-5";
 const MAX_PROMPT = 400000;   // 글자 수
@@ -10,6 +14,22 @@ const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const json = (status, body) => new Response(JSON.stringify(body), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
+
+// 하루 횟수 제한. 서버가 쉬었다 깨어나면 다시 0부터 세므로 어림 장치다. 확실한 상한은 충전해 둔 금액이다.
+const LIMIT_ALL = Math.max(1, parseInt(process.env.DAILY_LIMIT || "120", 10) || 120);
+const LIMIT_ONE = Math.max(1, parseInt(process.env.DAILY_PER_VISITOR || "30", 10) || 30);
+let day = "", usedAll = 0;
+const usedBy = new Map();
+function overLimit(request) {
+  const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);   // 한국 날짜
+  if (today !== day) { day = today; usedAll = 0; usedBy.clear(); }
+  const who = (request.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "?";
+  const mine = usedBy.get(who) || 0;
+  if (usedAll >= LIMIT_ALL || mine >= LIMIT_ONE) return true;
+  usedAll += 1; usedBy.set(who, mine + 1);
+  return false;
+}
+const aiOpen = () => !!process.env.ANTHROPIC_API_KEY && (!!(process.env.SITE_CODE || "").trim() || process.env.OPEN_ACCESS === "1");
 
 function codeOk(request) {
   const want = (process.env.SITE_CODE || "").trim();
@@ -25,13 +45,13 @@ function sameSite(request) {
 }
 
 export function GET() {
-  return json(200, { ready: !!process.env.ANTHROPIC_API_KEY, needsCode: !!(process.env.SITE_CODE || "").trim() });
+  return json(200, { ready: aiOpen(), needsCode: !!(process.env.SITE_CODE || "").trim() });
 }
 
 export async function POST(request) {
   if (!sameSite(request)) return json(403, { code: "forbidden" });
   const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return json(503, { code: "no_key" });
+  if (!key || !aiOpen()) return json(503, { code: "no_key" });
   if (!codeOk(request)) return json(401, { code: "code_required" });
 
   let body;
@@ -46,6 +66,7 @@ export async function POST(request) {
     content.push({ type: "image", source: { type: "base64", media_type: im.type, data: im.data } });
   }
   content.push({ type: "text", text: prompt });
+  if (overLimit(request)) return json(429, { code: "daily_limit" });
 
   let up;
   try {

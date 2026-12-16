@@ -37,11 +37,11 @@
     if (a < 0 || b <= a) throw { code:"invalid_json" };
     try { return JSON.parse(t.slice(a, b + 1)); } catch { throw { code:"invalid_json" }; }
   }
-  const MAP = { rate_limited:"rate_limited", prompt_too_large:"prompt_too_large", image_rejected:"image_rejected", no_key:"sampling_disabled", bad_key:"sampling_disabled", no_credit:"sampling_disabled", forbidden:"sampling_disabled" };
+  const MAP = { rate_limited:"rate_limited", prompt_too_large:"prompt_too_large", image_rejected:"image_rejected", no_key:"sampling_disabled", bad_key:"sampling_disabled", no_credit:"sampling_disabled", daily_limit:"sampling_disabled", forbidden:"sampling_disabled" };
   // 이 누리집의 AI(API 키)를 쓸 수 없을 때는 Claude 아티팩트로 안내한다. 거기서는 쓰는 사람 본인의 Claude 계정(무료 회원 포함) 사용량으로 만든다.
   const CLAUDE_URL = "https://claude.ai/artifact/Je7rAu9Lpjhd7gvPRZ3Wah";
   const TO_CLAUDE = " 위 'Claude에서 열기'를 누르면 본인 Claude 계정(무료 회원도 가능)으로 쓸 수 있습니다.";
-  const WHY = { no_key:"이 누리집에서는 AI를 바로 쓸 수 없습니다." + TO_CLAUDE, bad_key:"이 누리집의 AI 연결에 문제가 있습니다." + TO_CLAUDE, no_credit:"이 누리집의 AI 사용 한도를 다 썼습니다." + TO_CLAUDE };
+  const WHY = { no_key:"이 누리집에서는 AI를 바로 쓸 수 없습니다." + TO_CLAUDE, bad_key:"이 누리집의 AI 연결에 문제가 있습니다." + TO_CLAUDE, no_credit:"이 누리집의 AI 사용 한도를 다 썼습니다." + TO_CLAUDE, daily_limit:"오늘 이 누리집에서 쓸 수 있는 AI 횟수를 다 썼습니다. 내일 다시 눌러 주세요." + TO_CLAUDE };
   function claudeNotice(text) {
     let box = document.getElementById("claudeNotice");
     if (!box) {
@@ -192,7 +192,7 @@
       if (WHY[c]) {
         serverOff = true;
         if (getKey()) return callGemini(prompt, opts);
-        claudeNotice((c === "no_credit" ? NOTICE_OUT : NOTICE_OFF) + " 구글 AI 스튜디오 키가 있으면 '내 키로 이어 쓰기'로 이 누리집에서 바로 이어 쓸 수도 있습니다.");
+        claudeNotice((c === "no_credit" || c === "daily_limit" ? NOTICE_OUT : NOTICE_OFF) + " 구글 AI 스튜디오 키가 있으면 '내 키로 이어 쓰기'로 이 누리집에서 바로 이어 쓸 수도 있습니다.");
         try { ERR.sampling_disabled = WHY[c] + " 또는 '내 키로 이어 쓰기'를 눌러 구글 AI 스튜디오 키를 연결해 주세요."; } catch {}
       }
       throw { code: MAP[c] || "upstream" };
